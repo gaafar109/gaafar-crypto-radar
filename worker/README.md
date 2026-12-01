@@ -1,6 +1,6 @@
 # Gaafarypto Telegram Worker
 
-This is the existing 2026-10-16.1 Worker, imported without strategy or scanning changes. The radar page at the repository root is separate.
+This is the Gaafarypto Telegram Worker. The radar page at the repository root is separate.
 
 ## One-time deployment connection
 
@@ -9,13 +9,33 @@ In this repository, open Settings → Secrets and variables → Actions. Add the
 - `CLOUDFLARE_ACCOUNT_ID`: the account containing the existing `gaafarypto` Worker.
 - `CLOUDFLARE_API_TOKEN`: a Cloudflare token scoped to that account with Workers Scripts Edit permission. Keep it private; never paste it into chat or code.
 
-The deployment reads the existing Worker's settings and schedules first. It reuses the existing `STATE` KV namespace and exact cron schedule, and keeps dashboard variables and secrets. It refuses to deploy if required settings, storage, schedule, or supported binding types are missing. It does not create a new KV namespace.
+The deployment reads the existing Worker's settings and schedules first. It reuses the existing `STATE` KV namespace and exact cron schedule, and keeps dashboard variables and secrets. It refuses to deploy if required settings, storage, schedule, or supported binding types are missing. The first Square deployment adds the SQLite-backed `SQUARE_LEDGER` Durable Object using a Wrangler migration. Set `SQUARE_API_KEY` as a Secret on the existing Cloudflare Worker. The workflow checks the binding type without reading the key value.
 
 After adding secrets, open Actions → Deploy Gaafarypto Worker → Run workflow on main. Subsequent pushes changing `worker/` deploy automatically after checks pass. Read the workflow result; an uploaded code file alone does not prove a production deployment.
 
 ## Verification
 
-In Telegram, `/status` should report `2026-10-16.1`. `/price ALPHA_1156USDT alpha` tests Alpha ticker access. `/analyze ALPHA_1156USDT alpha` tests the combined candle analysis and ticker snapshot.
+In Telegram, `/status` should report `2026-12-01.1`. `/price ALPHA_1156USDT alpha` tests Alpha ticker access. `/analyze ALPHA_1156USDT alpha` tests the combined candle analysis and ticker snapshot.
+
+## Binance Square
+
+The Worker sends Arabic short text posts using the [official Binance Square publishing client contract](https://github.com/binance/binance-skills-hub/tree/main/skills/binance/square-post). Commands are limited to the owner's private Telegram chat.
+
+| Command | Purpose |
+| --- | --- |
+| `/square` | View current previews, API-key presence, and automatic posting status |
+| `/square BTCUSDT spot` or `/square ALPHA_1156USDT alpha` | Prepare an analysis with current closed candles on the configured timeframe |
+| `/publish ID` | Publish the preview with that ID |
+| `/posts` | View recent publishing attempts, Binance post IDs or links, and tracked outcomes |
+| `/autopost on` or `/autopost off` | Enable or disable automatic publishing |
+
+- The scanner prepares previews for new signals. An owner-requested analysis can be neutral and will omit entry, stop, and targets if its conditions fail.
+- A preview expires at the next timeframe close or 30 minutes after the analyzed close, whichever comes first, and at Cairo midnight. Before publishing a signal, the Worker checks minute candles and a ticker snapshot for a stop or first target already touched. Missing data blocks publication.
+- Preparation and publication attempts each have a cap of four per Cairo calendar day. A reservation is committed before calling Binance. Timeouts and ambiguous responses count toward the cap and require checking the Square profile. The Worker never resends the same reserved post.
+- Confirmed signal posts are tracked from the first complete minute after publication for up to 24 hours. The existing candle tracker records stop and targets using its trailing-stop logic. These are observations from candles.
+- Automatic publishing starts off. After deploying, review a preview and use `/publish ID` to confirm the live API. Then use `/autopost on` if desired. Automatic publishing follows the scanner's market, timeframe, and pause state.
+
+Run local tests from the repository root with `node --test worker/square.test.mjs worker/scripts/prepare-config.test.mjs`.
 
 ## Current limits
 

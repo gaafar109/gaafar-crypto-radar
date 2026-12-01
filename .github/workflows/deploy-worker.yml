@@ -1,13 +1,16 @@
 name: Deploy Gaafarypto Worker
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths: ['worker/**', '.github/workflows/deploy-worker.yml']
   push:
     branches: [main]
     paths: ['worker/**', '.github/workflows/deploy-worker.yml']
 permissions:
   contents: read
 concurrency:
-  group: gaafarypto-production
+  group: ${{ github.event_name == 'pull_request' && github.ref || 'gaafarypto-production' }}
   cancel-in-progress: false
 jobs:
   deploy:
@@ -21,14 +24,17 @@ jobs:
         working-directory: worker
         run: |
           node --check index.mjs
-          node --test scripts/prepare-config.test.mjs
+          node --check square.mjs
+          node --test square.test.mjs scripts/prepare-config.test.mjs
       - name: Load existing Cloudflare configuration
+        if: github.ref == 'refs/heads/main'
         working-directory: worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: node scripts/prepare-config.mjs
       - name: Deploy existing Worker
+        if: github.ref == 'refs/heads/main'
         uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ env.CLOUDFLARE_API_TOKEN }}

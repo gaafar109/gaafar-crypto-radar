@@ -1,11 +1,13 @@
-// Gaafarypto v2. Paste this ENTIRE file into Cloudflare Edit Code.
+// Gaafarypto Worker. Deploy via the repository workflow.
 // Keep STATE, BOT_TOKEN, OWNER_CHAT_ID. Add secret ALPHA_RELAY_SECRET.
 // Set ONE cron: */5 * * * * . Alpha uses your authenticated Google connector.
 // The next scheduled run registers Telegram's webhook automatically.
 // Only the scheduler writes trading-observation state. Webhooks write a mailbox.
 // KV is eventually consistent: queued setting changes can take an extra cycle.
-// No exchange credentials, trading or artificial prices. Alpha source: Binance via Google.
-const VERSION = '2026-10-16.2';
+// Square uses a publishing-only key. Alpha market data comes from Binance via Google.
+import {makeSquareDraft, squareCommands, squareCycle, squareHelp, squareReply} from './square.mjs';
+export {SquareLedger} from './square.mjs';
+const VERSION = '2026-12-01.1';
 const BASE = 'https://gaafarypto.mohammed-gaafar.workers.dev';
 const SPOTS = ['https://data-api.binance.vision', 'https://api.binance.com', 'https://api-gcp.binance.com'];
 const ALPHA = 'https://www.binance.com/bapi/defi/v1/public/alpha-trade';
@@ -18,7 +20,7 @@ const pairKey = (m,s) => m+':'+s;
 const initial = () => ({frame:'15m',market:'both',paused:false,cursor:0,open:[],history:[],out:[],alerts:[],seen:{},errors:{},lastRun:null,meta:null,applied:[],members:[]});
 function safe(env,e) {
   let s=String(e instanceof Error?e.message:e);
-  for(const v of [env.BOT_TOKEN,env.ALPHA_RELAY_SECRET]) if(v) s=s.split(String(v).trim()).join('[REDACTED]');
+  for(const v of [env.BOT_TOKEN,env.ALPHA_RELAY_SECRET,env.SQUARE_API_KEY]) if(v) s=s.split(String(v).trim()).join('[REDACTED]');
   return s.replace(/bot\d+:[A-Za-z0-9_-]+/g,'bot[REDACTED]').slice(0,900);
 }
 function config(env) {
@@ -193,7 +195,7 @@ async function reply(env,text,viewer=String(env.OWNER_CHAT_ID).trim()) {
   const {cmd,args}=parse(text),s=await load(env);
   const owner=viewer===String(env.OWNER_CHAT_ID).trim();
   if(cmd==='/users')return owner?'المستخدمون المضافون: '+((s.members||[]).join(' / ')||'لا يوجد')+'\nالحد الحالي 5 أشخاص غير المالك.':'إدارة المستخدمين للمالك فقط.';
-  if(cmd==='/start'||cmd==='/help')return owner?HELP+'\n/adduser رقم المستخدم — السماح لشخص\n/removeuser رقم المستخدم — إلغاء السماح\n/users قائمة الأشخاص\n/id رقم حسابك\nالأشخاص المضافون يطلبون تحليلًا ويستقبلون الإشارات القادمة فقط. الإعدادات والتنبيهات السعرية الشخصية للمالك.':'Gaafarypto — تم السماح لحسابك.\n/analyze BTCUSDT spot\n/analyze ALPHA_1156USDT alpha\n/status حالة الفحص\n/history نتائج الرصد\n/id رقم حسابك\nتستقبل الإشارات الجديدة والمتابعة. التحكم في الإعدادات للمالك. لا شراء أو بيع فعلي ولا ضمان أرباح.';
+  if(cmd==='/start'||cmd==='/help')return owner?HELP+'\n'+squareHelp+'\n/adduser رقم المستخدم — السماح لشخص\n/removeuser رقم المستخدم — إلغاء السماح\n/users قائمة الأشخاص\n/id رقم حسابك\nالأشخاص المضافون يطلبون تحليلًا ويستقبلون الإشارات القادمة فقط. الإعدادات والتنبيهات السعرية الشخصية للمالك.':'Gaafarypto — تم السماح لحسابك.\n/analyze BTCUSDT spot\n/analyze ALPHA_1156USDT alpha\n/status حالة الفحص\n/history نتائج الرصد\n/id رقم حسابك\nتستقبل الإشارات الجديدة والمتابعة. التحكم في الإعدادات للمالك. لا شراء أو بيع فعلي ولا ضمان أرباح.';
   if(!owner&&!['/status','/history','/analyze','/price'].includes(cmd))return 'الأمر للمالك فقط. المتاح لك: /analyze و/status و/history و/id';
   if(cmd==='/diagnosespot')return await diagnoseSpot();
   if(cmd==='/diagnose') {
@@ -256,6 +258,18 @@ async function webhook(request,env) {
   try {
     const {cmd,args}=parsed;
     // The owner check MUST precede parsing/persisting a mutating command.
+    if(squareCommands.has(cmd)){
+      const isOwner=owner&&String(msg.from?.id)===viewer;
+      const mutating=cmd==='/publish'||cmd==='/autopost'||(cmd==='/square'&&args.length>0);
+      let response;
+      if(!isOwner)response='أوامر Square للمالك فقط.';
+      else if(mutating&&(!Number.isSafeInteger(msg.date)||Date.now()-msg.date*1000>120000))
+        response='طلب Square قديم. أرسل الأمر مرة أخرى.';
+      else response=await squareReply(env,cmd,args,await load(env),sourceClient(env),analyze,String(u.update_id));
+      await send(env,response,viewer);
+      await env.STATE.put(done,'1',{expirationTtl:86400});
+      return new Response('OK');
+    }
     const m=owner?mutation(cmd,args):null;
     if(m){
       const id=String(u.update_id).padStart(16,'0');
@@ -321,7 +335,7 @@ async function prices(s,src) {
     if(a.direction==='above'?+r[4]>=a.price:+r[4]<=a.price){queue(s,`🔔 ${a.symbol} آخر إغلاق دقيقة: ${fmt(r[4])}\nشرط ${a.direction} ${a.price}`);s.alerts=s.alerts.filter(x=>x!==a);}
   }catch(e){s.errors['price:'+a.symbol]=e.message;}
 }
-async function scan(s,src,env) {
+async function scan(s,src,env,squareDrafts) {
   const pairs=s.market==='alpha'?[]:WATCH.map(x=>['spot',x]);
   if(s.market!=='spot')try{
     if(!s.meta||Date.now()-s.meta.time>86400000)s.meta={time:Date.now(),symbols:(await src.info()).filter(x=>x.quoteAsset==='USDT'&&x.status==='TRADING').map(x=>x.symbol)};
@@ -333,6 +347,10 @@ async function scan(s,src,env) {
     if(!a.signal||s.seen[k]===a.stamp||s.open.length>=6||s.open.some(t=>pairKey(t.market,t.symbol)===k))continue;
     s.seen[k]=a.stamp;const id=symbol+'-'+Date.now();
     s.open.push({id,market,symbol,atr:a.atr,stop:a.stop,targets:a.targets,hit:0,last:Math.floor(Date.now()/60000)*60000});
+    if(env.SQUARE_LEDGER){
+      const draft=makeSquareDraft(market,symbol,s.frame,a);
+      if(draft)squareDrafts.push(draft);
+    }
     broadcast(env,s,describe(market,symbol,a)+'\nمعرّف: '+id+'\nمتابعة من أول دقيقة كاملة تالية، بوقف متحرك. ليست قياسًا للربحية.');
   }catch(e){s.errors[pairKey(market,symbol)]=e.message;}
   const keys=Object.keys(s.seen);keys.slice(0,Math.max(0,keys.length-500)).forEach(k=>delete s.seen[k]);
@@ -360,14 +378,16 @@ export async function run(env) {
     remove.push(k.name);
   }
   s.applied=s.applied.slice(-300);
-  const src=sourceClient(env);
-  await track(s,src,env);await prices(s,src);if(!s.paused)await scan(s,src,env);
+  const src=sourceClient(env),squareDrafts=[];
+  await track(s,src,env);await prices(s,src);if(!s.paused)await scan(s,src,env,squareDrafts);
   s.spotSource=src.selected;s.lastRun=new Date().toISOString();
   if(Object.keys(s.errors).length)console.error('Market/delivery errors',{errors:s.errors});
   await deliver(env,s);
   // Save before deleting mailbox entries. A crash can repeat a sent message.
   await env.STATE.put('state',JSON.stringify(s));
   for(const k of remove)await env.STATE.delete(k);
+  try{await squareCycle(env,s,src,squareDrafts,advance);}
+  catch(e){console.error('Square cycle failed',{error:safe(env,e)});}
   console.log('Gaafarypto cycle finished',{version:VERSION,errors:s.errors,pending:s.out.length});
 }
 export default {
