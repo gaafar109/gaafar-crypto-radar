@@ -6,7 +6,7 @@ const MINUTE = 60_000;
 const FRAME_MINUTES = {'15m': 15, '1h': 60, '4h': 240};
 const cairo = new Intl.DateTimeFormat('en-CA', {timeZone: 'Africa/Cairo', year: 'numeric', month: '2-digit', day: '2-digit'});
 const dateKey = now => cairo.format(now);
-const price = n => Number(n).toPrecision(7);
+const price = n => String(Number(Number(n).toPrecision(7)));
 const message = text => ({message: text});
 
 export const squareHelp = [
@@ -25,23 +25,24 @@ function fresh(draft, now) {
     now - draft.stamp <= Math.min(minutes, 30) * MINUTE;
 }
 
+function squareTitle({market, frame}, label) {
+  return `${label} · ${market === 'spot' ? 'Spot' : 'Alpha'} · ${frame}`;
+}
+
 export function makeSquareDraft(market, symbol, frame, a, now = Date.now(), pairLabel = symbol) {
   const draft = {
     id: `${market}-${symbol}-${a.stamp}`, market, symbol, frame, stamp: a.stamp,
     day: dateKey(now), signal: a.signal, entry: a.price, atr: a.atr, stop: a.stop, targets: a.targets,
   };
   if (!fresh(draft, now)) return null;
+  const close = `آخر شمعة قفلت عند ${price(a.price)} USDT، والـRSI عند ${a.rs.toFixed(1)}.`;
   const levels = a.signal
-    ? `اختراق وفق شروط الرصد التجريبي.\nدخول مرجعي: ${price(a.price)}\nإعادة اختبار مشروطة: ${price(a.entry2)}\nالوقف الأولي: ${price(a.stop)}\nالأهداف: ${a.targets.map(price).join(' / ')}`
-    : 'شروط الدخول غير متحققة حاليًا.';
-  draft.text = [
-    `Gaafarypto | تحليل ${market === 'spot' ? 'Spot' : 'Alpha'} – ${pairLabel} (${frame})`,
-    `إغلاق: ${price(a.price)} USDT | RSI: ${a.rs.toFixed(1)}`,
-    `دعم: ${price(a.support)} | مقاومة: ${price(a.resistance)}`,
-    levels,
-    `بتوقيت القاهرة: ${new Intl.DateTimeFormat('en-GB', {timeZone: 'Africa/Cairo', dateStyle: 'short', timeStyle: 'short'}).format(a.stamp + 1)}`,
-    'تحليل تجريبي. المستويات مرجعية ولا تعكس تنفيذ صفقة.',
-  ].join('\n');
+    ? [
+        `حصل اختراق فوق ${price(a.resistance)}. الدخول المرجعي ${price(a.price)}، ولو السعر رجع لـ${price(a.entry2)} فالدخول محتاج تأكيد.`,
+        `الوقف الأولي ${price(a.stop)}، والأهداف ${a.targets.map(price).join(' / ')}.`,
+      ]
+    : [`الدعم ${price(a.support)} والمقاومة ${price(a.resistance)}. مفيش إشارة دخول دلوقتي.`];
+  draft.text = [squareTitle(draft, pairLabel), '', close, ...levels].join('\n');
   return draft;
 }
 
@@ -256,7 +257,7 @@ function draftText(post, tokens) {
   const label = displayPair(tokens, post.market, post.symbol);
   if (label === post.symbol) return post.text;
   const end = post.text.indexOf('\n');
-  return `Gaafarypto | تحليل Alpha – ${label} (${post.frame})` + post.text.slice(end);
+  return squareTitle(post, label) + post.text.slice(end);
 }
 
 function describePost(post, tokens) {

@@ -50,10 +50,14 @@ function setup(context) {
 }
 
 test('Arabic drafts use genuine levels and omit them for a neutral analysis', () => {
-  assert.match(draft().text, /اختراق.+\nدخول مرجعي: 100/);
+  assert.match(draft().text, /اختراق فوق 98\. الدخول المرجعي 100، ولو السعر رجع لـ98 فالدخول محتاج تأكيد\.\nالوقف الأولي 90، والأهداف 110 \/ 120 \/ 130/);
   const neutral = makeSquareDraft('alpha', 'ALPHA_1156USDT', '15m', {...a, signal: false}, t);
-  assert.match(neutral.text, /Alpha.*ALPHA_1156USDT/);
-  assert.match(neutral.text, /شروط الدخول غير متحققة/);
+  assert.equal(neutral.text, [
+    'ALPHA_1156USDT · Alpha · 15m',
+    '',
+    'آخر شمعة قفلت عند 100 USDT، والـRSI عند 60.0.',
+    'الدعم 90 والمقاومة 98. مفيش إشارة دخول دلوقتي.',
+  ].join('\n'));
   assert.doesNotMatch(neutral.text, /وقف|الأهداف|دخول مرجعي/);
   assert.equal(draft('BTCUSDT', stamp + 15 * minute + 1), null);
   assert.equal(makeSquareDraft('spot', 'BTCUSDT', '4h', a, stamp + 30 * minute + 1), null);
