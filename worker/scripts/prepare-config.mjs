@@ -5,7 +5,12 @@ export function configFromExisting(settings, schedules, accountId) {
   for(const name of ['BOT_TOKEN','OWNER_CHAT_ID','ALPHA_RELAY_SECRET']) {
     if(!bindings.some(b=>b.name===name&&['plain_text','secret_text'].includes(b.type)))throw Error('Missing existing setting: '+name);
   }
-  if(bindings.some(b=>!['plain_text','secret_text','kv_namespace'].includes(b.type)))throw Error('Unsupported existing binding; manual review required');
+  const ownLedger=b=>b.type==='durable_object_namespace'&&b.name==='SQUARE_LEDGER'&&b.class_name==='SquareLedger'&&(!b.script_name||b.script_name==='gaafarypto')&&!b.environment;
+  if(bindings.some(b=>!['plain_text','secret_text','kv_namespace'].includes(b.type)&&!ownLedger(b)))throw Error('Unsupported existing binding; manual review required');
+  if(bindings.some(b=>b.name==='SQUARE_LEDGER'&&!ownLedger(b)))throw Error('SQUARE_LEDGER binding conflicts with the Square Durable Object');
+  for(const name of ['SQUARE_API_KEY','COINDESK_API_KEY']){
+    if(!bindings.some(b=>b.name===name&&b.type==='secret_text'))throw Error('Missing Cloudflare secret: '+name);
+  }
   const state=bindings.find(b=>b.name==='STATE'&&b.type==='kv_namespace');
   if(!state||!state.namespace_id)throw Error('Existing STATE KV binding missing; refusing to deploy');
   if(!/^\d{4}-\d{2}-\d{2}$/.test(settings.compatibility_date||''))throw Error('Existing compatibility date missing');
@@ -15,6 +20,8 @@ export function configFromExisting(settings, schedules, accountId) {
     compatibility_date:settings.compatibility_date,
     compatibility_flags:settings.compatibility_flags||[],keep_vars:true,workers_dev:true,
     kv_namespaces:bindings.filter(b=>b.type==='kv_namespace').map(b=>({binding:b.name,id:b.namespace_id})),
+    durable_objects:{bindings:[{name:'SQUARE_LEDGER',class_name:'SquareLedger'}]},
+    migrations:[{tag:'square-ledger-v1',new_sqlite_classes:['SquareLedger']}],
     triggers:{crons:items.map(x=>x.cron)}};
 }
 export function credentials(env) {
