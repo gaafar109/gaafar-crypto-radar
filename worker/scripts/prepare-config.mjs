@@ -8,7 +8,9 @@ export function configFromExisting(settings, schedules, accountId) {
   const ownLedger=b=>b.type==='durable_object_namespace'&&b.name==='SQUARE_LEDGER'&&b.class_name==='SquareLedger'&&(!b.script_name||b.script_name==='gaafarypto')&&!b.environment;
   if(bindings.some(b=>!['plain_text','secret_text','kv_namespace'].includes(b.type)&&!ownLedger(b)))throw Error('Unsupported existing binding; manual review required');
   if(bindings.some(b=>b.name==='SQUARE_LEDGER'&&!ownLedger(b)))throw Error('SQUARE_LEDGER binding conflicts with the Square Durable Object');
-  if(!bindings.some(b=>b.name==='SQUARE_API_KEY'&&b.type==='secret_text'))throw Error('Missing Cloudflare secret: SQUARE_API_KEY');
+  for(const name of ['SQUARE_API_KEY','COINDESK_API_KEY']){
+    if(!bindings.some(b=>b.name===name&&b.type==='secret_text'))throw Error('Missing Cloudflare secret: '+name);
+  }
   const state=bindings.find(b=>b.name==='STATE'&&b.type==='kv_namespace');
   if(!state||!state.namespace_id)throw Error('Existing STATE KV binding missing; refusing to deploy');
   if(!/^\d{4}-\d{2}-\d{2}$/.test(settings.compatibility_date||''))throw Error('Existing compatibility date missing');

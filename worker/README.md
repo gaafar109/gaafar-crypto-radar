@@ -9,7 +9,7 @@ In this repository, open Settings → Secrets and variables → Actions. Add the
 - `CLOUDFLARE_ACCOUNT_ID`: the account containing the existing `gaafarypto` Worker.
 - `CLOUDFLARE_API_TOKEN`: a Cloudflare token scoped to that account with Workers Scripts Edit permission. Keep it private; never paste it into chat or code.
 
-The deployment reads the existing Worker's settings and schedules first. It reuses the existing `STATE` KV namespace and exact cron schedule, and keeps dashboard variables and secrets. It refuses to deploy if required settings, storage, schedule, or supported binding types are missing. The first Square deployment adds the SQLite-backed `SQUARE_LEDGER` Durable Object using a Wrangler migration. Set `SQUARE_API_KEY` as a Secret on the existing Cloudflare Worker. The workflow checks the binding type without reading the key value.
+The deployment reads the existing Worker's settings and schedules first. It reuses the existing `STATE` KV namespace and exact cron schedule, and keeps dashboard variables and secrets. It refuses to deploy if required settings, storage, schedule, or supported binding types are missing. The first Square deployment adds the SQLite-backed `SQUARE_LEDGER` Durable Object using a Wrangler migration. The workflow verifies the existing `SQUARE_API_KEY` and `COINDESK_API_KEY` secret bindings without reading their values.
 
 After adding secrets, open Actions → Deploy Gaafarypto Worker → Run workflow on main. Subsequent pushes changing `worker/` deploy automatically after checks pass. Read the workflow result; an uploaded code file alone does not prove a production deployment.
 
@@ -42,7 +42,7 @@ The scheduled handler updates the official Binance Alpha token catalog every 24 
 ## Current limits
 
 - Alpha scans two rotating pairs each cycle; Spot watchlist contains four pairs.
-- Spot was rejected by Binance with HTTP 451 from the hosting location. This import does not resolve that restriction or bypass it.
+- The production Spot feed uses Binance market data from CoinDesk. `/diagnosespot` also reports whether the official Binance Spot public endpoints are reachable.
 - Prices are request-time snapshots, not a persistent stream.
 - Signals are experimental; no order execution or profitability guarantee.
 - No Sharia filter is enabled, as requested for this stage.

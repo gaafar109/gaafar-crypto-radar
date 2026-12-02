@@ -71,10 +71,21 @@ test('Telegram search, analysis, alerts and stop follow-up use the label and kee
       return Response.json({ok: true, result: {}});
     }
     if (url.href === ALPHA_TOKEN_LIST) return Response.json(catalog(token));
-    assert.equal(url.hostname, 'script.google.com');
-    const {symbol, endpoint, interval} = JSON.parse(init.body);
-    assert.equal(symbol, internal);
-    relay.push(endpoint);
+    if (init.method === 'POST') {
+      assert.equal(url.hostname, 'script.google.com');
+      const {symbol, endpoint, interval} = JSON.parse(init.body);
+      assert.equal(symbol, internal);
+      relay.push(endpoint);
+      return new Response(null, {status: 302, headers: {Location: 'https://script.google.com/macros/s/redirect?endpoint='+endpoint+'&interval='+interval}});
+    }
+    assert.equal(init.body, undefined);
+    assert.equal(init.headers, undefined);
+    if (url.hostname === 'script.google.com') {
+      return new Response(null, {status: 302, headers: {Location: 'https://script.googleusercontent.com/macros/echo'+url.search}});
+    }
+    assert.equal(url.hostname, 'script.googleusercontent.com');
+    const endpoint = url.searchParams.get('endpoint'), interval = url.searchParams.get('interval');
+    const symbol = internal;
     let data = {symbol, lastPrice: '100'};
     if (endpoint === 'klines') {
       const step = interval === '1m' ? minute : 15 * minute;
@@ -111,4 +122,33 @@ test('Telegram search, analysis, alerts and stop follow-up use the label and kee
   assert.equal(persisted.history.at(-1).symbol, internal);
   assert.equal(persisted.open.length, 0);
   assert.equal(persisted.paused, true);
+});
+
+test('deployed Spot path preserves CoinDesk market, unfilled candles and snapshot time', async t => {
+  t.mock.method(Date, 'now', () => now);
+  const state = kv();
+  const env = {STATE: state, BOT_TOKEN: 'mock-token', OWNER_CHAT_ID: '123', COINDESK_API_KEY: 'mock-coindesk'};
+  let sent;
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = new URL(input);
+    if (url.hostname === 'api.telegram.org') {
+      sent = JSON.parse(init.body).text;
+      return Response.json({ok: true, result: {}});
+    }
+    assert.equal(url.origin, 'https://data-api.coindesk.com');
+    assert.equal(url.pathname, '/spot/v1/historical/minutes');
+    assert.equal(url.searchParams.get('market'), 'binance');
+    assert.equal(url.searchParams.get('instrument'), 'BTC-USDT');
+    assert.equal(url.searchParams.get('fill'), 'false');
+    assert.equal(init.headers['x-api-key'], env.COINDESK_API_KEY);
+    return Response.json({Data: [{MARKET: 'binance', MAPPED_INSTRUMENT: 'BTC-USDT', TIMESTAMP: (now - 30_000) / 1000,
+      OPEN: 99, HIGH: 101, LOW: 98, CLOSE: 100, VOLUME: 1, QUOTE_VOLUME: 100}]});
+  });
+  const digest = createHash('sha256').update('gaafarypto-webhook-v2:' + env.BOT_TOKEN).digest('hex');
+  await worker.fetch(new Request('https://worker.test/telegram', {method: 'POST',
+    headers: {'X-Telegram-Bot-Api-Secret-Token': digest},
+    body: JSON.stringify({update_id: 1, message: {chat: {id: 123, type: 'private'}, text: '/price BTCUSDT spot'}}),
+  }), env);
+  assert.match(sent, /BTCUSDT\nآخر سعر متاح من المصدر: 100/);
+  assert.ok(sent.includes(new Date(now - 30_000).toISOString()));
 });

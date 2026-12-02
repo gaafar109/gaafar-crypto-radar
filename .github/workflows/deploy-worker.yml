@@ -28,7 +28,7 @@ jobs:
           node --check alpha-tokens.mjs
           node --test alpha-tokens.test.mjs square.test.mjs scripts/prepare-config.test.mjs
       - name: Load existing Cloudflare configuration
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
         working-directory: worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
