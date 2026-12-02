@@ -8,7 +8,7 @@
 import {makeSquareDraft, squareCommands, squareCycle, squareHelp, squareReply} from './square.mjs';
 import {alphaCatalog, displayPair, resolvePair} from './alpha-tokens.mjs';
 export {SquareLedger} from './square.mjs';
-const VERSION = '2026-12-02.5';
+const VERSION = '2026-12-02.6';
 const RELEASE_CHECK_KEY = 'release-check:'+VERSION;
 const BASE = 'https://gaafarypto.mohammed-gaafar.workers.dev';
 const SPOTS = ['https://data-api.binance.vision', 'https://api.binance.com', 'https://api-gcp.binance.com'];
@@ -156,7 +156,9 @@ async function coinDeskCandles(env,symbol,frame,limit) {
   try {
     response=await fetch('https://data-api.coindesk.com/spot/v1/historical/'+unit+'?'+query,
       {headers:{Accept:'application/json','x-api-key':String(env.COINDESK_API_KEY).trim()},redirect:'error',signal:AbortSignal.timeout(12000)});
-  }catch{throw Error('CoinDesk: تعذر الاتصال أو انتهت المهلة');}
+  }catch(e){
+    throw new MarketError(e?.name==='TimeoutError'?'CoinDesk: انتهت مهلة الاتصال':'CoinDesk: تعذر الاتصال');
+  }
   if(!response.ok)throw new MarketError('CoinDesk HTTP '+response.status,response.status);
   const data=(await response.json())?.Data;
   if(!Array.isArray(data))throw Error('CoinDesk: مصفوفة Data غير موجودة');
@@ -204,7 +206,7 @@ export async function diagnoseSpot() {
   return lines.join('\n');
 }
 
-function sourceClient(env) {
+function sourceClient(env,{spotCopyFallback=false}={}) {
   const useCoinDesk=Boolean(String(env.COINDESK_API_KEY||'').trim());
   const failed=new Map();let chosen=null,spotBlocked=null;
   async function spot(path) {
@@ -222,13 +224,24 @@ function sourceClient(env) {
   async function alpha(path){if(alphaFailure)throw Error(alphaFailure);try{return await relayAlpha(env,path);}catch(e){alphaFailure=e.message;throw e;}}
   return {
     async candles(m,s,f='15m',limit=100){
+      const query=new URLSearchParams({symbol:s,interval:f,limit:String(limit)});
       if(m==='spot'&&useCoinDesk){
-        const rows=await coinDeskCandles(env,s,f,limit);
-        chosen='CoinDesk / Binance Spot';
-        return rows;
+        try {
+          const rows=await coinDeskCandles(env,s,f,limit);
+          chosen='CoinDesk / Binance Spot';
+          return rows;
+        }catch(e){
+          if(!spotCopyFallback||!(e instanceof MarketError)||![0,408,500,502,503,504].includes(e.status))throw e;
+          // Both sources report the same Binance Spot pair. Use only the official public host.
+          try {
+            const rows=await getJSON(SPOTS[0]+'/api/v3/klines?'+query);
+            if(!Array.isArray(rows))throw Error('استجابة شموع غير متوقعة');
+            chosen=SPOTS[0];
+            return rows;
+          }catch(fallback){throw Error(safe(env,e)+' | '+safe(env,fallback));}
+        }
       }
-      const p=new URLSearchParams({symbol:s,interval:f,limit:String(limit)});
-      const b=m==='spot'?await spot('/api/v3/klines?'+p):await alpha('/klines?'+p);
+      const b=m==='spot'?await spot('/api/v3/klines?'+query):await alpha('/klines?'+query);
       const a=m==='spot'?b:b.data;if(!Array.isArray(a))throw Error('استجابة شموع غير متوقعة');return a;
     },
     async ticker(m,s) {
@@ -348,9 +361,9 @@ async function webhook(request,env) {
       else if(mutating&&(!Number.isSafeInteger(msg.date)||Date.now()-msg.date*1000>120000))
         response='طلب Square قديم. أرسل الأمر مرة أخرى.';
       else {
-        const tokens=cmd==='/autopost'||(cmd==='/square'&&args.length&&args[1]!=='alpha')
+        const tokens=cmd==='/autopost'||((cmd==='/square'||cmd==='/squarecopy')&&args.length&&args[1]!=='alpha')
           ? {} : await alphaCatalog(env.STATE,getJSON);
-        response=await squareReply(env,cmd,args,await load(env),sourceClient(env),analyze,String(u.update_id),tokens);
+        response=await squareReply(env,cmd,args,await load(env),sourceClient(env,{spotCopyFallback:cmd==='/squarecopy'}),analyze,String(u.update_id),tokens);
       }
       if(typeof response==='string')await send(env,response,viewer);
       else await sendSquareCopy(env,response.preview,viewer);
@@ -461,8 +474,8 @@ async function deliver(env,s) {
 }
 async function checkRelease(env,s,tokens) {
   if(!env.SQUARE_LEDGER||await env.STATE.get(RELEASE_CHECK_KEY))return;
-  const response=await squareReply(env,'/squarecopy',[],s,sourceClient(env),analyze,'',tokens);
-  if(!response.preview||!response.preview.includes('KiiChain (KII/USDT)'))throw Error('معاينة KiiChain الخاصة غير جاهزة');
+  const response=await squareReply(env,'/squarecopy',['BTCUSDT','spot'],s,sourceClient(env,{spotCopyFallback:true}),analyze,'',tokens);
+  if(!response.preview||!response.preview.startsWith('BTCUSDT · Spot'))throw Error('معاينة BTCUSDT الخاصة غير جاهزة');
   const receipt=await sendSquareCopy(env,response.preview);
   if(!Number.isSafeInteger(receipt?.message_id))throw Error('Telegram لم يؤكد رقم الرسالة');
   await env.STATE.put(RELEASE_CHECK_KEY,'passed');

@@ -161,3 +161,45 @@ test('deployed Spot path preserves CoinDesk market, unfilled candles and snapsho
   assert.match(sent, /BTCUSDT\nآخر سعر متاح من المصدر: 100/);
   assert.ok(sent.includes(new Date(now - 30_000).toISOString()));
 });
+
+test('Spot copy previews fall back to official Binance candles after a CoinDesk timeout', async t => {
+  t.mock.method(Date, 'now', () => now);
+  const env = {STATE: kv(), BOT_TOKEN: 'mock-token', OWNER_CHAT_ID: '123', COINDESK_API_KEY: 'mock-coindesk'};
+  let status = 0, sent;
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = new URL(input);
+    if (url.hostname === 'api.telegram.org') {
+      sent = JSON.parse(init.body).text;
+      return Response.json({ok: true, result: {}});
+    }
+    calls.push(url.hostname);
+    if (url.hostname === 'data-api.coindesk.com') {
+      if (status) return Response.json({}, {status});
+      throw new DOMException('Timed out', 'TimeoutError');
+    }
+    assert.equal(url.origin, 'https://data-api.binance.vision');
+    assert.equal(url.pathname, '/api/v3/klines');
+    assert.equal(url.searchParams.get('symbol'), 'BTCUSDT');
+    assert.equal(init.headers['x-api-key'], undefined);
+    const step = 15 * minute, end = Math.floor(now / step) * step;
+    return Response.json(Array.from({length: 60}, (_, i) => {
+      const start = end - (60 - i) * step;
+      return [start, 100, 104, 97, 100, 1, start + step - 1, 60_000];
+    }));
+  });
+  const digest = createHash('sha256').update('gaafarypto-webhook-v2:' + env.BOT_TOKEN).digest('hex');
+  const command = id => worker.fetch(new Request('https://worker.test/telegram', {method: 'POST',
+    headers: {'X-Telegram-Bot-Api-Secret-Token': digest},
+    body: JSON.stringify({update_id: id, message: {
+      chat: {id: 123, type: 'private'}, from: {id: 123}, text: '/squarecopy BTCUSDT spot',
+    }}),
+  }), env);
+  await command(1);
+  assert.match(sent, /^BTCUSDT · Spot · 15m/);
+  assert.deepEqual(calls, ['data-api.coindesk.com', 'data-api.binance.vision']);
+  status = 403;
+  await command(2);
+  assert.match(sent, /CoinDesk HTTP 403/);
+  assert.deepEqual(calls, ['data-api.coindesk.com', 'data-api.binance.vision', 'data-api.coindesk.com']);
+});

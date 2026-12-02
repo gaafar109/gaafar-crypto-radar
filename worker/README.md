@@ -15,7 +15,7 @@ After adding secrets, open Actions → Deploy Gaafarypto Worker → Run workflow
 
 ## Verification
 
-In Telegram, `/status` should report `2026-12-02.5`. `/search KII` should show `KiiChain (KII/USDT) — ALPHA_1088USDT`. `/price KII alpha` and `/analyze KII alpha` test price and candle access. `/square KII alpha` creates a private preview in the owner chat. `/square` shows whether automatic publishing is off.
+In Telegram, `/status` should report `2026-12-02.6`. `/search KII` should show `KiiChain (KII/USDT) — ALPHA_1088USDT`. `/price KII alpha` and `/analyze KII alpha` test price and candle access. `/square KII alpha` creates a private preview in the owner chat. `/square` shows whether automatic publishing is off.
 
 ## Binance Square
 
@@ -43,7 +43,7 @@ The scheduled handler updates the official Binance Alpha token catalog every 24 
 ## Current limits
 
 - Alpha scans two rotating pairs each cycle; Spot watchlist contains four pairs.
-- The production Spot feed uses Binance market data from CoinDesk. `/diagnosespot` also reports whether the official Binance Spot public endpoints are reachable.
+- The production Spot feed uses Binance market data from CoinDesk. `/diagnosespot` also reports whether the official Binance Spot public endpoints are reachable. Spot copy previews try the official public Binance market data host if CoinDesk has a network failure or temporary server error.
 - Prices are request-time snapshots, not a persistent stream.
 - Signals are experimental; no order execution or profitability guarantee.
 - No Sharia filter is enabled, as requested for this stage.
