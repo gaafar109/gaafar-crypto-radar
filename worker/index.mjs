@@ -8,7 +8,7 @@
 import {makeSquareDraft, squareCommands, squareCycle, squareHelp, squareReply} from './square.mjs';
 import {alphaCatalog, displayPair, resolvePair} from './alpha-tokens.mjs';
 export {SquareLedger} from './square.mjs';
-const VERSION = '2026-12-02.1';
+const VERSION = '2026-12-02.2';
 const RELEASE_CHECK_KEY = 'release-check:'+VERSION;
 const BASE = 'https://gaafarypto.mohammed-gaafar.workers.dev';
 const SPOTS = ['https://data-api.binance.vision', 'https://api.binance.com', 'https://api-gcp.binance.com'];
