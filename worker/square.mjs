@@ -120,9 +120,25 @@ export class SquareLedger {
   prepare(draft, now) {
     if (!draft || !fresh(draft, now)) return message('شمعة التحليل قديمة. انتظر شمعة مغلقة جديدة.');
     const current = this.get(draft.id);
-    if (current) return {post: current};
-    if (this.one('SELECT 1 FROM posts WHERE day = ? AND market = ? AND symbol = ? AND signal = ? AND status != ?', draft.day, draft.market, draft.symbol, Number(draft.signal), 'expired')) {
-      return message('تم تجهيز تحليل من نفس النوع لهذا الزوج اليوم.');
+    if (current) {
+      if (current.status === 'draft' && current.frame === draft.frame && current.signal === draft.signal &&
+          /^Gaafarypto \| تحليل /.test(current.text)) {
+        current.text = draft.text;
+        this.write(current);
+      }
+      return {post: current};
+    }
+    const earlier = this.rows(
+      "SELECT data FROM posts WHERE day = ? AND market = ? AND symbol = ? AND signal = ? AND status != 'expired'",
+      draft.day, draft.market, draft.symbol, Number(draft.signal),
+    );
+    for (const post of earlier) {
+      if (post.status !== 'draft' || fresh(post, now)) {
+        return message('تم تجهيز تحليل من نفس النوع لهذا الزوج اليوم.');
+      }
+      post.status = 'expired';
+      post.detail = 'انتهت صلاحية شمعة التحليل';
+      this.write(post);
     }
     if (this.one('SELECT count(*) AS n FROM posts WHERE day = ?', draft.day).n >= LIMIT) {
       return message('تم بلوغ حد تجهيز 4 منشورات اليوم بتوقيت القاهرة.');

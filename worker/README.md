@@ -15,7 +15,7 @@ After adding secrets, open Actions → Deploy Gaafarypto Worker → Run workflow
 
 ## Verification
 
-In Telegram, `/status` should report `2026-12-02.3`. `/search KII` should show `KiiChain (KII/USDT) — ALPHA_1088USDT`. `/price KII alpha` and `/analyze KII alpha` test price and candle access. `/square KII alpha` creates a private preview in the owner chat. `/square` shows whether automatic publishing is off.
+In Telegram, `/status` should report `2026-12-02.4`. `/search KII` should show `KiiChain (KII/USDT) — ALPHA_1088USDT`. `/price KII alpha` and `/analyze KII alpha` test price and candle access. `/square KII alpha` creates a private preview in the owner chat. `/square` shows whether automatic publishing is off.
 
 ## Binance Square
 

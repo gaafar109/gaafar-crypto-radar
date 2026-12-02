@@ -100,6 +100,23 @@ test('enforces four unique drafts per Cairo day', async context => {
   assert.equal((await call('prepare', {draft: draft('XRPUSDT', after, {stamp: after - minute})})).post.status, 'draft');
 });
 
+test('upgrades old unpublished copy and allows a fresh draft after expiration', async context => {
+  const {call, setNow} = setup(context);
+  const original = draft();
+  const old = {...original, text: 'Gaafarypto | تحليل Spot – BTCUSDT'};
+  await call('prepare', {draft: old});
+  assert.equal((await call('prepare', {draft: original})).post.text, original.text);
+  assert.equal((await call('drafts')).posts.length, 1);
+
+  const later = t + 16 * minute;
+  setNow(later);
+  const updated = draft('BTCUSDT', later, {stamp: stamp + 15 * minute});
+  assert.equal((await call('prepare', {draft: updated})).post.id, updated.id);
+  assert.equal((await call('get', {id: original.id})).post.status, 'expired');
+  assert.equal((await call('drafts')).posts.length, 1);
+  assert.deepEqual((await call('posts')).posts, []);
+});
+
 test('reserves publication once across simultaneous requests and storage restarts', async context => {
   const {call, restart} = setup(context);
   const post = (await call('prepare', {draft: draft()})).post;
