@@ -188,3 +188,22 @@ test('publishes only from a signed private Telegram update sent by the owner', a
   assert.match(telegram[3].text, /النشر التلقائي: متوقف/);
   assert.equal((await call('posts')).posts.length, 0);
 });
+
+test('private Alpha preview resolves the ticker and leaves autopost disabled without calling Binance Square', async context => {
+  const {env, call} = setup(context);
+  context.mock.method(globalThis, 'fetch', async () => assert.fail('Unexpected public publish attempt'));
+  const pair = 'ALPHA_1088USDT';
+  const tokens = {[pair]: {name: 'KiiChain', symbol: 'KII'}};
+  const src = {candles: async (market, symbol) => {
+    assert.equal(market, 'alpha');
+    assert.equal(symbol, pair);
+    return [];
+  }};
+  const preview = await squareReply(env, '/square', ['KII', 'alpha'], {frame: '15m'}, src, () => a, '1', tokens);
+  assert.match(preview, /KiiChain \(KII\/USDT\)/);
+  assert.match(preview, /\/publish alpha-ALPHA_1088USDT/);
+  const status = await call('drafts');
+  assert.equal(status.enabled, false);
+  assert.equal(status.posts[0].symbol, pair);
+  assert.deepEqual((await call('posts')).posts, []);
+});

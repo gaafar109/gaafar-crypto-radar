@@ -6,8 +6,9 @@
 // KV is eventually consistent: queued setting changes can take an extra cycle.
 // Square uses a publishing-only key. Alpha market data comes from Binance via Google.
 import {makeSquareDraft, squareCommands, squareCycle, squareHelp, squareReply} from './square.mjs';
+import {alphaCatalog, displayPair, resolvePair} from './alpha-tokens.mjs';
 export {SquareLedger} from './square.mjs';
-const VERSION = '2026-12-01.1';
+const VERSION = '2026-12-02.1';
 const BASE = 'https://gaafarypto.mohammed-gaafar.workers.dev';
 const SPOTS = ['https://data-api.binance.vision', 'https://api.binance.com', 'https://api-gcp.binance.com'];
 const ALPHA = 'https://www.binance.com/bapi/defi/v1/public/alpha-trade';
@@ -170,13 +171,14 @@ function sourceClient(env) {
     get selected(){return chosen;}
   };
 }
+
 function describe(m,s,a) {
   const levels=a.signal?`\nدخول مرجعي: ${fmt(a.price)}\nمستوى إعادة اختبار بعد الاختراق: ${fmt(a.entry2)}؛ دخول مشروط بتأكيد جديد غير منفذ\nوقف أولي: ${fmt(a.stop)}\nأهداف: ${a.targets.map(fmt).join(' / ')}`:'\nلا إشارة دخول الآن؛ لن تُعرض أهداف ووقف كخطة صفقة حتى تتحقق الشروط.';
   return `${a.signal?'🔔 شروط إشارة تجريبية متحققة':'📊 تحليل؛ شروط الإشارة غير متحققة'} ${m.toUpperCase()} ${s}\nآخر إغلاق: ${fmt(a.price)} USDT\nRSI: ${a.rs.toFixed(1)}\nدعم: ${fmt(a.support)}\nمقاومة: ${fmt(a.resistance)}${levels}\nحجم الشمعة USDT: ${fmt(a.quoteVolume)}\nوقت الإغلاق UTC: ${new Date(a.stamp).toISOString()}\nقواعد تجريبية؛ لا تنفيذ أو ضمان ربح. الدخول الثاني غير محسوب في المتابعة. الحجم لا يثبت سيولة دفتر الأوامر.`;
 }
-const HELP=`Gaafarypto — Spot وAlpha\n/price ALPHA_1156USDT alpha — لقطة آخر سعر تداول\n/status حالة التشغيل\n/diagnosespot فحص مصدر سبوت الرسمي\n/diagnose فحص اتصال ألفا\n/analyze BTCUSDT spot\n/analyze ALPHA_175USDT alpha\n/frame 15m أو 1h أو 4h\n/market both أو spot أو alpha\n/pause إيقاف إشارات جديدة\n/resume استئناف\n/history نتائج رصد الشموع\n/alert BTCUSDT spot 100000 above\n/alerts قائمة التنبيهات\n/clearalerts حذف التنبيهات\nالتحليل والحالة مباشرة عبر Webhook. تغييرات الإعدادات والتنبيهات تُطبق بدورة الفحص بعد رسالة تأكيد، وقد تتأخر دورة إضافية.\nلا تداول تلقائي ولا فلتر شرعي.`;
+const HELP=`Gaafarypto — Spot وAlpha\n/price ALPHA_1156USDT alpha — لقطة آخر سعر تداول\n/status حالة التشغيل\n/diagnosespot فحص مصدر سبوت الرسمي\n/diagnose فحص اتصال ألفا\n/analyze BTCUSDT spot\n/analyze KII alpha\n/search KII — معرّف عملة في Alpha\n/frame 15m أو 1h أو 4h\n/market both أو spot أو alpha\n/pause إيقاف إشارات جديدة\n/resume استئناف\n/history نتائج رصد الشموع\n/alert BTCUSDT spot 100000 above\n/alerts قائمة التنبيهات\n/clearalerts حذف التنبيهات\nالتحليل والحالة مباشرة عبر Webhook. تغييرات الإعدادات والتنبيهات تُطبق بدورة الفحص بعد رسالة تأكيد، وقد تتأخر دورة إضافية.\nلا تداول تلقائي ولا فلتر شرعي.`;
 function parse(text){const [raw='',...args]=String(text||'').trim().split(/\s+/);return {cmd:raw.split('@')[0].toLowerCase(),args};}
-function mutation(cmd,args) {
+function mutation(cmd,args,tokens) {
   if(cmd==='/adduser'||cmd==='/removeuser'){
     if(!/^\d{1,20}$/.test(args[0]||''))throw Error('الصيغة '+cmd+' ثم رقم حساب تليجرام؛ ليس رقم الهاتف');
     return {cmd,args:[args[0]]};
@@ -186,17 +188,17 @@ function mutation(cmd,args) {
   if(cmd==='/market'){if(!['spot','alpha','both'].includes(args[0]))throw Error('استخدم /market both أو spot أو alpha');return {cmd,args:[args[0]]};}
   if(cmd==='/alert'){
     const [s='',m,p,d]=args;
-    if(!/^[A-Z0-9_]{3,40}$/.test(s)||!['spot','alpha'].includes(m)||!Number.isFinite(+p)||+p<=0||!['above','below'].includes(d))throw Error('الصيغة /alert BTCUSDT spot 100000 above');
-    return {cmd,args:[s,m,String(+p),d]};
+    if(!['spot','alpha'].includes(m)||!Number.isFinite(+p)||+p<=0||!['above','below'].includes(d))throw Error('الصيغة /alert BTCUSDT spot 100000 above');
+    return {cmd,args:[resolvePair(tokens,m,s),m,String(+p),d]};
   }
   return null;
 }
-async function reply(env,text,viewer=String(env.OWNER_CHAT_ID).trim()) {
+async function reply(env,text,viewer,tokens) {
   const {cmd,args}=parse(text),s=await load(env);
   const owner=viewer===String(env.OWNER_CHAT_ID).trim();
   if(cmd==='/users')return owner?'المستخدمون المضافون: '+((s.members||[]).join(' / ')||'لا يوجد')+'\nالحد الحالي 5 أشخاص غير المالك.':'إدارة المستخدمين للمالك فقط.';
   if(cmd==='/start'||cmd==='/help')return owner?HELP+'\n'+squareHelp+'\n/adduser رقم المستخدم — السماح لشخص\n/removeuser رقم المستخدم — إلغاء السماح\n/users قائمة الأشخاص\n/id رقم حسابك\nالأشخاص المضافون يطلبون تحليلًا ويستقبلون الإشارات القادمة فقط. الإعدادات والتنبيهات السعرية الشخصية للمالك.':'Gaafarypto — تم السماح لحسابك.\n/analyze BTCUSDT spot\n/analyze ALPHA_1156USDT alpha\n/status حالة الفحص\n/history نتائج الرصد\n/id رقم حسابك\nتستقبل الإشارات الجديدة والمتابعة. التحكم في الإعدادات للمالك. لا شراء أو بيع فعلي ولا ضمان أرباح.';
-  if(!owner&&!['/status','/history','/analyze','/price'].includes(cmd))return 'الأمر للمالك فقط. المتاح لك: /analyze و/status و/history و/id';
+  if(!owner&&!['/status','/history','/analyze','/price','/search'].includes(cmd))return 'الأمر للمالك فقط. المتاح لك: /analyze و/status و/history و/id';
   if(cmd==='/diagnosespot')return await diagnoseSpot();
   if(cmd==='/diagnose') {
     const lines=['فحص وصلة ألفا — '+VERSION,'المصدر: Binance Alpha عبر وصلة Google الخاصة بك.'];
@@ -207,29 +209,31 @@ async function reply(env,text,viewer=String(env.OWNER_CHAT_ID).trim()) {
       if(available.length){
         const symbol=available[0].symbol;
         const a=analyze(await src.candles('alpha',symbol,'15m'),Date.now(),'15m');
-        lines.push('شموع '+symbol+': نجحت. آخر إغلاق UTC: '+new Date(a.stamp).toISOString());
+        lines.push('شموع '+displayPair(tokens,'alpha',symbol)+': نجحت. آخر إغلاق UTC: '+new Date(a.stamp).toISOString());
       }
     }catch(e){lines.push('فشل اختبار ألفا: '+safe(env,e),'نتيجة الفحص لا تثبت السبب إن كان نص الرفض عامًا. لا تغيير للتوكن مطلوب.');}
     return lines.join('\n');
   }
   if(cmd==='/status')return `الإصدار: ${VERSION}\nاستقبال الأوامر: Webhook\nالفريم المطبق: ${s.frame}\nالسوق: ${s.market}\nالفحص: ${s.paused?'متوقف':'مفعّل'}\nآخر اكتمال UTC: ${s.lastRun||'لم يكتمل بعد'}\nمتابعة: ${s.open.length}/6\nمصدر سبوت آخر دورة: ${s.spotSource||'لم ينجح بعد'}\nأخطاء آخر دورة: ${JSON.stringify(s.errors)}\nالتخزين قد يتأخر في عرض آخر حالة. الفحص حسب Cron؛ سبوت 4 أزواج وألفا زوجان بالتناوب. الرد السريع لا يثبت اتصال بيانات السوق.`;
-  if(cmd==='/history')return s.history.length?s.history.slice(-10).map(x=>`${x.symbol}: ${x.result} | ${x.time}`).join('\n'):'لا نتائج رصد بعد. لا احتساب أرباح أو رسوم أو تنفيذ.';
-  if(cmd==='/alerts')return s.alerts.length?s.alerts.map(a=>`${a.symbol} ${a.market} ${a.direction} ${a.price}`).join('\n'):'لا تنبيهات مطبقة حاليًا.';
+  if(cmd==='/history')return s.history.length?s.history.slice(-10).map(x=>`${displayPair(tokens,x.market,x.symbol)}: ${x.result} | ${x.time}`).join('\n'):'لا نتائج رصد بعد. لا احتساب أرباح أو رسوم أو تنفيذ.';
+  if(cmd==='/alerts')return s.alerts.length?s.alerts.map(a=>`${displayPair(tokens,a.market,a.symbol)} ${a.market} ${a.direction} ${a.price}`).join('\n'):'لا تنبيهات مطبقة حاليًا.';
+  if(cmd==='/search'){
+    const symbol=resolvePair(tokens,'alpha',args[0]);
+    return displayPair(tokens,'alpha',symbol)+' — '+symbol;
+  }
   if(cmd==='/price'){
-    const symbol=(args[0]||'').toUpperCase(),market=args[1]||'alpha';
-    if(!/^[A-Z0-9_]{3,40}$/.test(symbol)||!['spot','alpha'].includes(market))throw Error('الصيغة /price ALPHA_1156USDT alpha');
+    const market=args[1]||'alpha',symbol=resolvePair(tokens,market,args[0]);
     const p=await sourceClient(env).ticker(market,symbol);
-    return symbol+'\nآخر سعر تداول من المصدر: '+fmt(p.price)+' USDT\nوقت الجلب UTC: '+p.fetchedAt+'\nلقطة عند الطلب، وليست بثًا مستمرًا أو سعر تنفيذ مضمونًا.';
+    return displayPair(tokens,market,symbol)+'\nآخر سعر تداول من المصدر: '+fmt(p.price)+' USDT\nوقت الجلب UTC: '+p.fetchedAt+'\nلقطة عند الطلب، وليست بثًا مستمرًا أو سعر تنفيذ مضمونًا.';
   }
   if(cmd==='/analyze'){
-    const symbol=(args[0]||'').toUpperCase(),market=args[1]||'spot';
-    if(!/^[A-Z0-9_]{3,40}$/.test(symbol)||!['spot','alpha'].includes(market))throw Error('الصيغة /analyze BTCUSDT spot أو /analyze ALPHA_175USDT alpha');
+    const market=args[1]||'spot',symbol=resolvePair(tokens,market,args[0]);
     const src=sourceClient(env);
     const a=analyze(await src.candles(market,symbol,s.frame),Date.now(),s.frame);
     let live;
     try{const p=await src.ticker(market,symbol);live='آخر سعر تداول من المصدر: '+fmt(p.price)+' USDT\nوقت جلب السعر UTC: '+p.fetchedAt;}
     catch(e){live='السعر الحالي غير متاح: '+safe(env,e);}
-    return live+'\nلقطة عند الطلب؛ مستويات التحليل محسوبة على الشموع المغلقة.\n'+describe(market,symbol,a);
+    return live+'\nلقطة عند الطلب؛ مستويات التحليل محسوبة على الشموع المغلقة.\n'+describe(market,displayPair(tokens,market,symbol),a);
   }
   return HELP;
 }
@@ -265,17 +269,25 @@ async function webhook(request,env) {
       if(!isOwner)response='أوامر Square للمالك فقط.';
       else if(mutating&&(!Number.isSafeInteger(msg.date)||Date.now()-msg.date*1000>120000))
         response='طلب Square قديم. أرسل الأمر مرة أخرى.';
-      else response=await squareReply(env,cmd,args,await load(env),sourceClient(env),analyze,String(u.update_id));
+      else {
+        const tokens=cmd==='/autopost'||(cmd==='/square'&&args.length&&args[1]!=='alpha')
+          ? {} : await alphaCatalog(env.STATE,getJSON);
+        response=await squareReply(env,cmd,args,await load(env),sourceClient(env),analyze,String(u.update_id),tokens);
+      }
       await send(env,response,viewer);
       await env.STATE.put(done,'1',{expirationTtl:86400});
       return new Response('OK');
     }
-    const m=owner?mutation(cmd,args):null;
+    const needsNames=['/history','/diagnose','/alerts','/search'].includes(cmd)||
+      (cmd==='/price'&&(args[1]||'alpha')==='alpha')||
+      (['/analyze','/alert'].includes(cmd)&&args[1]==='alpha');
+    const tokens=needsNames?await alphaCatalog(env.STATE,getJSON):{};
+    const m=owner?mutation(cmd,args,tokens):null;
     if(m){
       const id=String(u.update_id).padStart(16,'0');
       await env.STATE.put('inbox:'+id,JSON.stringify({...m,id}),{expirationTtl:86400});
       await send(env,'تم استلام الطلب '+cmd+'؛ سيُطبق عند دورة الفحص، وقد يتأخر دورة إضافية. ستصلك رسالة بعد التطبيق.');
-    }else await send(env,await reply(env,msg.text,viewer),viewer);
+    }else await send(env,await reply(env,msg.text,viewer,tokens),viewer);
   }catch(e){
     console.error('Command error',{error:safe(env,e)});
     // If Telegram delivery fails, return 503 so Telegram can retry.
@@ -284,7 +296,7 @@ async function webhook(request,env) {
   await env.STATE.put(done,'1',{expirationTtl:86400});
   return new Response('OK');
 }
-function apply(s,m,env) {
+function apply(s,m,env,tokens) {
   if(m.cmd==='/adduser'){
     const id=m.args[0];
     if(id===String(env.OWNER_CHAT_ID).trim())return 'حساب المالك مسموح بالفعل.';
@@ -305,7 +317,7 @@ function apply(s,m,env) {
   if(m.cmd==='/alert'){
     if(s.alerts.length>=4)return 'لم يُضف التنبيه: الحد 4 تنبيهات.';
     const [symbol,market,p,direction]=m.args;s.alerts.push({symbol,market,price:+p,direction});
-    return 'تم تطبيق تنبيه '+symbol+'. يعتمد على آخر إغلاق دقيقة عند كل دورة فحص؛ قد يفوت لمس السعر بين الإغلاقات.';
+    return 'تم تطبيق تنبيه '+displayPair(tokens,market,symbol)+'. يعتمد على آخر إغلاق دقيقة عند كل دورة فحص؛ قد يفوت لمس السعر بين الإغلاقات.';
   }
   return 'طلب غير معروف.';
 }
@@ -322,23 +334,23 @@ export function advance(t,rows,now=Date.now()) {
   }
   return null;
 }
-async function track(s,src,env) {
+async function track(s,src,env,tokens) {
   for(const t of [...s.open])try{
     const result=advance(t,await src.candles(t.market,t.symbol,'1m',100));
-    if(result){s.history.push({id:t.id,market:t.market,symbol:t.symbol,result,time:new Date().toISOString()});s.history=s.history.slice(-100);s.open=s.open.filter(x=>x.id!==t.id);broadcast(env,s,'متابعة '+t.symbol+'\n'+result);}
+    if(result){s.history.push({id:t.id,market:t.market,symbol:t.symbol,result,time:new Date().toISOString()});s.history=s.history.slice(-100);s.open=s.open.filter(x=>x.id!==t.id);broadcast(env,s,'متابعة '+displayPair(tokens,t.market,t.symbol)+'\n'+result);}
   }catch(e){s.errors[pairKey(t.market,t.symbol)]=e.message;}
 }
-async function prices(s,src) {
+async function prices(s,src,tokens) {
   for(const a of [...s.alerts])try{
     const r=(await src.candles(a.market,a.symbol,'1m',5)).filter(x=>+x[6]<Date.now()).at(-1);
     if(!r||Date.now()-+r[6]>180000||!Number.isFinite(+r[4])||+r[4]<=0)throw Error('سعر ناقص أو متأخر');
-    if(a.direction==='above'?+r[4]>=a.price:+r[4]<=a.price){queue(s,`🔔 ${a.symbol} آخر إغلاق دقيقة: ${fmt(r[4])}\nشرط ${a.direction} ${a.price}`);s.alerts=s.alerts.filter(x=>x!==a);}
+    if(a.direction==='above'?+r[4]>=a.price:+r[4]<=a.price){queue(s,`🔔 ${displayPair(tokens,a.market,a.symbol)} آخر إغلاق دقيقة: ${fmt(r[4])}\nشرط ${a.direction} ${a.price}`);s.alerts=s.alerts.filter(x=>x!==a);}
   }catch(e){s.errors['price:'+a.symbol]=e.message;}
 }
-async function scan(s,src,env,squareDrafts) {
+async function scan(s,src,env,squareDrafts,tokens) {
   const pairs=s.market==='alpha'?[]:WATCH.map(x=>['spot',x]);
   if(s.market!=='spot')try{
-    if(!s.meta||Date.now()-s.meta.time>86400000)s.meta={time:Date.now(),symbols:(await src.info()).filter(x=>x.quoteAsset==='USDT'&&x.status==='TRADING').map(x=>x.symbol)};
+    if(!Array.isArray(s.meta?.symbols)||Date.now()-s.meta.time>86400000)s.meta={...s.meta,time:Date.now(),symbols:(await src.info()).filter(x=>x.quoteAsset==='USDT'&&x.status==='TRADING').map(x=>x.symbol)};
     const list=s.meta.symbols;if(!list.length)throw Error('لا أزواج ألفا متاحة');
     const count=Math.min(2,list.length);for(let i=0;i<count;i++)pairs.push(['alpha',list[(s.cursor+i)%list.length]]);s.cursor=(s.cursor+count)%list.length;
   }catch(e){s.errors.alpha=e.message;}
@@ -348,10 +360,10 @@ async function scan(s,src,env,squareDrafts) {
     s.seen[k]=a.stamp;const id=symbol+'-'+Date.now();
     s.open.push({id,market,symbol,atr:a.atr,stop:a.stop,targets:a.targets,hit:0,last:Math.floor(Date.now()/60000)*60000});
     if(env.SQUARE_LEDGER){
-      const draft=makeSquareDraft(market,symbol,s.frame,a);
+      const draft=makeSquareDraft(market,symbol,s.frame,a,Date.now(),displayPair(tokens,market,symbol));
       if(draft)squareDrafts.push(draft);
     }
-    broadcast(env,s,describe(market,symbol,a)+'\nمعرّف: '+id+'\nمتابعة من أول دقيقة كاملة تالية، بوقف متحرك. ليست قياسًا للربحية.');
+    broadcast(env,s,describe(market,displayPair(tokens,market,symbol),a)+'\nمعرّف: '+id+'\nمتابعة من أول دقيقة كاملة تالية، بوقف متحرك. ليست قياسًا للربحية.');
   }catch(e){s.errors[pairKey(market,symbol)]=e.message;}
   const keys=Object.keys(s.seen);keys.slice(0,Math.max(0,keys.length-500)).forEach(k=>delete s.seen[k]);
 }
@@ -371,22 +383,23 @@ async function deliver(env,s) {
 export async function run(env) {
   config(env);const s=await load(env);s.errors={};s.applied=s.applied||[];
   try{await register(env,s);}catch(e){s.errors.webhook=safe(env,e);console.error('Webhook registration failed',{error:s.errors.webhook});}
+  const tokens=await alphaCatalog(env.STATE,getJSON,{scheduled:true});
   const batch=await env.STATE.list({prefix:'inbox:',limit:3}),remove=[];
   for(const k of batch.keys){
     const m=await env.STATE.get(k.name,'json');if(!m)continue;
-    if(!s.applied.includes(m.id)){queue(s,apply(s,m,env));s.applied.push(m.id);}
+    if(!s.applied.includes(m.id)){queue(s,apply(s,m,env,tokens));s.applied.push(m.id);}
     remove.push(k.name);
   }
   s.applied=s.applied.slice(-300);
   const src=sourceClient(env),squareDrafts=[];
-  await track(s,src,env);await prices(s,src);if(!s.paused)await scan(s,src,env,squareDrafts);
+  await track(s,src,env,tokens);await prices(s,src,tokens);if(!s.paused)await scan(s,src,env,squareDrafts,tokens);
   s.spotSource=src.selected;s.lastRun=new Date().toISOString();
   if(Object.keys(s.errors).length)console.error('Market/delivery errors',{errors:s.errors});
   await deliver(env,s);
   // Save before deleting mailbox entries. A crash can repeat a sent message.
   await env.STATE.put('state',JSON.stringify(s));
   for(const k of remove)await env.STATE.delete(k);
-  try{await squareCycle(env,s,src,squareDrafts,advance);}
+  try{await squareCycle(env,s,src,squareDrafts,advance,tokens);}
   catch(e){console.error('Square cycle failed',{error:safe(env,e)});}
   console.log('Gaafarypto cycle finished',{version:VERSION,errors:s.errors,pending:s.out.length});
 }

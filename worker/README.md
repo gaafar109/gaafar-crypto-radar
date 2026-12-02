@@ -15,7 +15,7 @@ After adding secrets, open Actions → Deploy Gaafarypto Worker → Run workflow
 
 ## Verification
 
-In Telegram, `/status` should report `2026-12-01.1`. `/price ALPHA_1156USDT alpha` tests Alpha ticker access. `/analyze ALPHA_1156USDT alpha` tests the combined candle analysis and ticker snapshot.
+In Telegram, `/status` should report `2026-12-02.1`. `/search KII` should show `KiiChain (KII/USDT) — ALPHA_1088USDT`. `/price KII alpha` and `/analyze KII alpha` test price and candle access. `/square KII alpha` creates a private preview in the owner chat. `/square` shows whether automatic publishing is off.
 
 ## Binance Square
 
@@ -35,7 +35,9 @@ The Worker sends Arabic short text posts using the [official Binance Square publ
 - Confirmed signal posts are tracked from the first complete minute after publication for up to 24 hours. The existing candle tracker records stop and targets using its trailing-stop logic. These are observations from candles.
 - Automatic publishing starts off. After deploying, review a preview and use `/publish ID` to confirm the live API. Then use `/autopost on` if desired. Automatic publishing follows the scanner's market, timeframe, and pause state.
 
-Run local tests from the repository root with `node --test worker/square.test.mjs worker/scripts/prepare-config.test.mjs`.
+Run local tests from the repository root with `node --test worker/alpha-tokens.test.mjs worker/square.test.mjs worker/scripts/prepare-config.test.mjs`.
+
+The scheduled handler updates the official Binance Alpha token catalog every 24 hours in the existing KV namespace. It retains the last valid names when Binance is unavailable and keeps historical IDs available for display. Duplicate tickers require the exact internal pair. Alpha candles and prices continue through the existing authenticated Google Apps Script relay.
 
 ## Current limits
 

@@ -1,3 +1,5 @@
+import {displayPair, resolvePair} from './alpha-tokens.mjs';
+
 const ENDPOINT = 'https://www.binance.com/bapi/composite/v1/public/pgc/openApi/content/add';
 const LIMIT = 4;
 const MINUTE = 60_000;
@@ -10,7 +12,7 @@ const message = text => ({message: text});
 export const squareHelp = [
   '/square — المسودات وحالة النشر',
   '/square BTCUSDT spot — تجهيز تحليل حسب الفريم الحالي',
-  '/square ALPHA_1156USDT alpha — تجهيز تحليل ألفا',
+  '/square KII alpha — تجهيز تحليل ألفا',
   '/publish ID — نشر مسودة بعينها',
   '/posts — سجل النشر ونتائج الرصد',
   '/autopost on أو /autopost off — تشغيل أو إيقاف النشر التلقائي',
@@ -23,7 +25,7 @@ function fresh(draft, now) {
     now - draft.stamp <= Math.min(minutes, 30) * MINUTE;
 }
 
-export function makeSquareDraft(market, symbol, frame, a, now = Date.now()) {
+export function makeSquareDraft(market, symbol, frame, a, now = Date.now(), pairLabel = symbol) {
   const draft = {
     id: `${market}-${symbol}-${a.stamp}`, market, symbol, frame, stamp: a.stamp,
     day: dateKey(now), signal: a.signal, entry: a.price, atr: a.atr, stop: a.stop, targets: a.targets,
@@ -33,7 +35,7 @@ export function makeSquareDraft(market, symbol, frame, a, now = Date.now()) {
     ? `اختراق وفق شروط الرصد التجريبي.\nدخول مرجعي: ${price(a.price)}\nإعادة اختبار مشروطة: ${price(a.entry2)}\nالوقف الأولي: ${price(a.stop)}\nالأهداف: ${a.targets.map(price).join(' / ')}`
     : 'شروط الدخول غير متحققة حاليًا.';
   draft.text = [
-    `Gaafarypto | تحليل ${market === 'spot' ? 'Spot' : 'Alpha'} – ${symbol} (${frame})`,
+    `Gaafarypto | تحليل ${market === 'spot' ? 'Spot' : 'Alpha'} – ${pairLabel} (${frame})`,
     `إغلاق: ${price(a.price)} USDT | RSI: ${a.rs.toFixed(1)}`,
     `دعم: ${price(a.support)} | مقاومة: ${price(a.resistance)}`,
     levels,
@@ -165,6 +167,7 @@ export class SquareLedger {
       if (this.one('SELECT count(*) AS n FROM posts WHERE attempt_day = ?', day).n >= LIMIT) {
         return message('تم بلوغ حد 4 محاولات نشر اليوم بتوقيت القاهرة.');
       }
+      if (typeof input.text === 'string') post.text = input.text;
       post.status = 'sending';
       post.attemptDay = day;
       post.attemptedAt = now;
@@ -249,18 +252,26 @@ async function ledger(env, operation, input = {}) {
 }
 
 const statusLabels = {draft: 'مسودة', sending: 'جارٍ الإرسال', published: 'تم النشر', expired: 'انتهت الصلاحية', rejected: 'رفض Binance الطلب', uncertain: 'النشر غير مؤكد. راجع حساب Square'};
-function describePost(post) {
+function draftText(post, tokens) {
+  const label = displayPair(tokens, post.market, post.symbol);
+  if (label === post.symbol) return post.text;
+  const end = post.text.indexOf('\n');
+  return `Gaafarypto | تحليل Alpha – ${label} (${post.frame})` + post.text.slice(end);
+}
+
+function describePost(post, tokens) {
   const result = post.outcome || (post.track ? `قيد الرصد، الأهداف ${post.track.hit}/3` : '');
   const analysis = post.status === 'published' && !post.signal ? 'تحليل دون إشارة دخول.' : '';
   const time = post.publishedAt ?? post.attemptedAt;
   return [
-    `${post.id} — ${statusLabels[post.status]}`,
+    `${displayPair(tokens, post.market, post.symbol)} — ${statusLabels[post.status]}`,
+    post.id,
     time && new Date(time).toISOString(),
     post.detail, post.link || (post.postId && 'معرّف Binance: ' + post.postId), result, analysis,
   ].filter(Boolean).join('\n');
 }
 
-async function publishDraft(env, src, post, automatic = false) {
+async function publishDraft(env, src, post, tokens, automatic = false) {
   if (post.status !== 'draft') return {post};
   if (!fresh(post, Date.now())) return ledger(env, 'publish', {id: post.id, automatic, invalid: 'انتهت صلاحية شمعة التحليل'});
   const rows = await src.candles(post.market, post.symbol, '1m', 40);
@@ -282,55 +293,58 @@ async function publishDraft(env, src, post, automatic = false) {
       invalid = 'السعر وصل إلى الوقف أو الهدف الأول قبل النشر.';
     }
   }
-  return ledger(env, 'publish', {id: post.id, automatic, invalid});
+  if (!invalid && post.market === 'alpha' && displayPair(tokens, post.market, post.symbol) === post.symbol) {
+    return message('اسم عملة Alpha غير متاح حاليًا. تعذّر تجهيز منشور باسم العملة.');
+  }
+  return ledger(env, 'publish', {id: post.id, automatic, invalid, text: draftText(post, tokens)});
 }
 
-export async function squareReply(env, cmd, args, state, src, analyze, commandId) {
+export async function squareReply(env, cmd, args, state, src, analyze, commandId, tokens) {
   if (cmd === '/autopost') {
     if (args.length !== 1 || !['on', 'off'].includes(args[0])) return 'استخدم /autopost on أو /autopost off.';
     return (await ledger(env, 'toggle', {enabled: args[0] === 'on', commandId})).message;
   }
   if (cmd === '/posts' && !args.length) {
     const {posts} = await ledger(env, 'posts');
-    return posts.length ? posts.map(describePost).join('\n\n') : 'لا توجد محاولات نشر مسجّلة بعد.';
+    return posts.length ? posts.map(post => describePost(post, tokens)).join('\n\n') : 'لا توجد محاولات نشر مسجّلة بعد.';
   }
   if (cmd === '/publish' && args.length === 1) {
     const {post} = await ledger(env, 'get', {id: args[0]});
     if (!post) return 'المسودة غير موجودة. استخدم /square.';
-    const result = await publishDraft(env, src, post);
-    return result.message ?? describePost(result.post);
+    const result = await publishDraft(env, src, post, tokens);
+    return result.message ?? describePost(result.post, tokens);
   }
   if (cmd === '/square' && !args.length) {
     const {enabled, keyReady, posts} = await ledger(env, 'drafts');
     return [
       `النشر التلقائي: ${enabled ? 'مفعّل' : 'متوقف'} | مفتاح Square: ${keyReady ? 'موجود' : 'غير متاح'}`,
-      posts.length ? posts.map(post => `${post.text}\n/publish ${post.id}`).join('\n\n') : 'لا توجد مسودات صالحة الآن.',
+      posts.length ? posts.map(post => `${draftText(post, tokens)}\n/publish ${post.id}`).join('\n\n') : 'لا توجد مسودات صالحة الآن.',
       squareHelp,
     ].join('\n\n');
   }
   if (cmd === '/square' && args.length === 2) {
     const [raw, market] = args;
-    const symbol = raw.toUpperCase();
-    if (!/^[A-Z0-9_]{3,40}$/.test(symbol) || !['spot', 'alpha'].includes(market)) return squareHelp;
+    if (!['spot', 'alpha'].includes(market)) return squareHelp;
+    const symbol = resolvePair(tokens, market, raw);
     const rows = await src.candles(market, symbol, state.frame);
     const a = analyze(rows, Date.now(), state.frame);
-    const result = await ledger(env, 'prepare', {draft: makeSquareDraft(market, symbol, state.frame, a)});
+    const result = await ledger(env, 'prepare', {draft: makeSquareDraft(market, symbol, state.frame, a, Date.now(), displayPair(tokens, market, symbol))});
     if (result.message) return result.message;
     return result.post.status === 'draft'
-      ? `${result.post.text}\n\n/publish ${result.post.id}`
-      : describePost(result.post);
+      ? `${draftText(result.post, tokens)}\n\n/publish ${result.post.id}`
+      : describePost(result.post, tokens);
   }
   return squareHelp;
 }
 
-export async function squareCycle(env, state, src, drafts, advance) {
+export async function squareCycle(env, state, src, drafts, advance, tokens) {
   if (!env.SQUARE_LEDGER) return;
   for (const draft of drafts) await ledger(env, 'prepare', {draft});
   const {candidate, tracking} = await ledger(env, 'tick', {
     paused: state.paused, market: state.market, frame: state.frame,
   });
   if (candidate) {
-    try { await publishDraft(env, src, candidate, true); }
+    try { await publishDraft(env, src, candidate, tokens, true); }
     catch { console.error('Square automatic preflight failed'); }
   }
   for (const post of tracking) {
