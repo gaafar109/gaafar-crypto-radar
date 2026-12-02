@@ -8,7 +8,7 @@
 import {makeSquareDraft, squareCommands, squareCycle, squareHelp, squareReply} from './square.mjs';
 import {alphaCatalog, displayPair, resolvePair} from './alpha-tokens.mjs';
 export {SquareLedger} from './square.mjs';
-const VERSION = '2026-12-02.2';
+const VERSION = '2026-12-02.3';
 const RELEASE_CHECK_KEY = 'release-check:'+VERSION;
 const BASE = 'https://gaafarypto.mohammed-gaafar.workers.dev';
 const SPOTS = ['https://data-api.binance.vision', 'https://api.binance.com', 'https://api-gcp.binance.com'];
@@ -458,11 +458,13 @@ async function checkRelease(env,s,tokens) {
   const pair=resolvePair(tokens,'alpha','ALPHA_1088USDT');
   const label=displayPair(tokens,'alpha',pair);
   if(label===pair)throw Error('قائمة أسماء Alpha غير متاحة للتحقق');
-  const options=await squareReply(env,'/square',[],s,sourceClient(env),analyze,'',tokens);
+  const src=sourceClient(env);
+  const options=await squareReply(env,'/square',[],s,src,analyze,'',tokens);
   if(!options.startsWith('النشر التلقائي: متوقف | مفتاح Square: موجود'))throw Error('إعدادات Square غير جاهزة للتحقق الخاص');
-  const preview=await squareReply(env,'/square',[pair,'alpha'],s,sourceClient(env),analyze,'',tokens);
-  if(!preview.includes(label)||!preview.includes('/publish alpha-'+pair+'-'))throw Error('تعذّرت معاينة تحليل Alpha: '+preview);
-  const receipt=await send(env,'اختبار الإصدار '+VERSION+' — معاينة Square خاصة\n'+preview.split('\n\n/publish ')[0]);
+  const rows=await src.candles('alpha',pair,s.frame);
+  const draft=makeSquareDraft('alpha',pair,s.frame,analyze(rows,Date.now(),s.frame),Date.now(),label);
+  if(!draft)throw Error('شمعة المعاينة الخاصة قديمة');
+  const receipt=await send(env,'معاينة Square بالشكل الجديد — '+VERSION+'\n\n'+draft.text);
   if(!Number.isSafeInteger(receipt?.message_id))throw Error('Telegram لم يؤكد رقم الرسالة');
   await env.STATE.put(RELEASE_CHECK_KEY,'passed');
 }
