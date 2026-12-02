@@ -10,6 +10,7 @@ const price = n => String(Number(Number(n).toPrecision(7)));
 const message = text => ({message: text});
 
 export const squareHelp = [
+  '/squarecopy — نسخ بوست KiiChain للنشر اليدوي',
   '/square — المسودات وحالة النشر',
   '/square BTCUSDT spot — تجهيز تحليل حسب الفريم الحالي',
   '/square KII alpha — تجهيز تحليل ألفا',
@@ -17,7 +18,7 @@ export const squareHelp = [
   '/posts — سجل النشر ونتائج الرصد',
   '/autopost on أو /autopost off — تشغيل أو إيقاف النشر التلقائي',
 ].join('\n');
-export const squareCommands = new Set(['/square', '/publish', '/posts', '/autopost']);
+export const squareCommands = new Set(['/square', '/squarecopy', '/publish', '/posts', '/autopost']);
 
 function fresh(draft, now) {
   const minutes = FRAME_MINUTES[draft.frame];
@@ -339,18 +340,24 @@ export async function squareReply(env, cmd, args, state, src, analyze, commandId
       squareHelp,
     ].join('\n\n');
   }
-  if (cmd === '/square' && args.length === 2) {
+  const copyOnly = cmd === '/squarecopy';
+  if (copyOnly && !args.length) args = ['KII', 'alpha'];
+  if ((cmd === '/square' || copyOnly) && args.length === 2) {
     const [raw, market] = args;
     if (!['spot', 'alpha'].includes(market)) return squareHelp;
     const symbol = resolvePair(tokens, market, raw);
     const rows = await src.candles(market, symbol, state.frame);
     const a = analyze(rows, Date.now(), state.frame);
-    const result = await ledger(env, 'prepare', {draft: makeSquareDraft(market, symbol, state.frame, a, Date.now(), displayPair(tokens, market, symbol))});
+    const draft = makeSquareDraft(market, symbol, state.frame, a, Date.now(), displayPair(tokens, market, symbol));
+    if (copyOnly) return draft ? {preview: draft.text} : 'شمعة التحليل قديمة. انتظر شمعة مغلقة جديدة.';
+    const result = await ledger(env, 'prepare', {draft});
     if (result.message) return result.message;
     return result.post.status === 'draft'
       ? `${draftText(result.post, tokens)}\n\n/publish ${result.post.id}`
       : describePost(result.post, tokens);
   }
+  if (cmd === '/publish') return 'انسخ أمر /publish كامل بالمعرّف من تحت المسودة. للنسخ والنشر يدويًا استخدم /squarecopy.';
+  if (copyOnly) return 'استخدم /squarecopy أو /squarecopy KII alpha.';
   return squareHelp;
 }
 

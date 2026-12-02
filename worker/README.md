@@ -15,7 +15,7 @@ After adding secrets, open Actions → Deploy Gaafarypto Worker → Run workflow
 
 ## Verification
 
-In Telegram, `/status` should report `2026-12-02.4`. `/search KII` should show `KiiChain (KII/USDT) — ALPHA_1088USDT`. `/price KII alpha` and `/analyze KII alpha` test price and candle access. `/square KII alpha` creates a private preview in the owner chat. `/square` shows whether automatic publishing is off.
+In Telegram, `/status` should report `2026-12-02.5`. `/search KII` should show `KiiChain (KII/USDT) — ALPHA_1088USDT`. `/price KII alpha` and `/analyze KII alpha` test price and candle access. `/square KII alpha` creates a private preview in the owner chat. `/square` shows whether automatic publishing is off.
 
 ## Binance Square
 
@@ -23,6 +23,7 @@ The Worker sends Arabic short text posts using the [official Binance Square publ
 
 | Command | Purpose |
 | --- | --- |
+| `/squarecopy` or `/squarecopy KII alpha` | Copy an analysis for manual posting straight from Telegram |
 | `/square` | View current previews, API-key presence, and automatic posting status |
 | `/square BTCUSDT spot` or `/square ALPHA_1156USDT alpha` | Prepare an analysis with current closed candles on the configured timeframe |
 | `/publish ID` | Publish the preview with that ID |

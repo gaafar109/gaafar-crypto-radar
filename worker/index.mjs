@@ -8,8 +8,8 @@
 import {makeSquareDraft, squareCommands, squareCycle, squareHelp, squareReply} from './square.mjs';
 import {alphaCatalog, displayPair, resolvePair} from './alpha-tokens.mjs';
 export {SquareLedger} from './square.mjs';
-const VERSION = '2026-12-02.4';
-const RELEASE_CHECK_KEY = 'release-check:2026-12-02.3';
+const VERSION = '2026-12-02.5';
+const RELEASE_CHECK_KEY = 'release-check:'+VERSION;
 const BASE = 'https://gaafarypto.mohammed-gaafar.workers.dev';
 const SPOTS = ['https://data-api.binance.vision', 'https://api.binance.com', 'https://api-gcp.binance.com'];
 const ALPHA = 'https://www.binance.com/bapi/defi/v1/public/alpha-trade';
@@ -47,6 +47,11 @@ async function tg(env,method,payload) {
   return b.result;
 }
 const send=(env,text,to=String(env.OWNER_CHAT_ID).trim())=>tg(env,'sendMessage',{chat_id:String(to),text:String(text).slice(0,4000)});
+function sendSquareCopy(env,text,to=String(env.OWNER_CHAT_ID).trim()) {
+  const payload={chat_id:String(to),text};
+  if([...text].length<=256)payload.reply_markup={inline_keyboard:[[{text:'نسخ نص البوست',copy_text:{text}}]]};
+  return tg(env,'sendMessage',payload);
+}
 async function hookSecret(env) {
   const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('gaafarypto-webhook-v2:'+String(env.BOT_TOKEN).trim()));
   return Array.from(new Uint8Array(b),x=>x.toString(16).padStart(2,'0')).join('');
@@ -347,7 +352,8 @@ async function webhook(request,env) {
           ? {} : await alphaCatalog(env.STATE,getJSON);
         response=await squareReply(env,cmd,args,await load(env),sourceClient(env),analyze,String(u.update_id),tokens);
       }
-      await send(env,response,viewer);
+      if(typeof response==='string')await send(env,response,viewer);
+      else await sendSquareCopy(env,response.preview,viewer);
       await env.STATE.put(done,'1',{expirationTtl:86400});
       return new Response('OK');
     }
@@ -455,16 +461,9 @@ async function deliver(env,s) {
 }
 async function checkRelease(env,s,tokens) {
   if(!env.SQUARE_LEDGER||await env.STATE.get(RELEASE_CHECK_KEY))return;
-  const pair=resolvePair(tokens,'alpha','ALPHA_1088USDT');
-  const label=displayPair(tokens,'alpha',pair);
-  if(label===pair)throw Error('قائمة أسماء Alpha غير متاحة للتحقق');
-  const src=sourceClient(env);
-  const options=await squareReply(env,'/square',[],s,src,analyze,'',tokens);
-  if(!options.startsWith('النشر التلقائي: متوقف | مفتاح Square: موجود'))throw Error('إعدادات Square غير جاهزة للتحقق الخاص');
-  const rows=await src.candles('alpha',pair,s.frame);
-  const draft=makeSquareDraft('alpha',pair,s.frame,analyze(rows,Date.now(),s.frame),Date.now(),label);
-  if(!draft)throw Error('شمعة المعاينة الخاصة قديمة');
-  const receipt=await send(env,'معاينة Square بالشكل الجديد — '+VERSION+'\n\n'+draft.text);
+  const response=await squareReply(env,'/squarecopy',[],s,sourceClient(env),analyze,'',tokens);
+  if(!response.preview||!response.preview.includes('KiiChain (KII/USDT)'))throw Error('معاينة KiiChain الخاصة غير جاهزة');
+  const receipt=await sendSquareCopy(env,response.preview);
   if(!Number.isSafeInteger(receipt?.message_id))throw Error('Telegram لم يؤكد رقم الرسالة');
   await env.STATE.put(RELEASE_CHECK_KEY,'passed');
 }

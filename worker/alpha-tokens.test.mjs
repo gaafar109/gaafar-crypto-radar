@@ -64,10 +64,15 @@ test('Telegram search, analysis, alerts and stop follow-up use the label and kee
     open: [{id: 'position', market: 'alpha', symbol: internal, stop: 98, atr: 1, targets: [101, 102, 103], hit: 0, last: start}]}});
   const env = {STATE: state, BOT_TOKEN: 'mock-token', OWNER_CHAT_ID: '123'};
   const telegram = [], relay = [];
+  let copied;
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     const url = new URL(input);
     if (url.hostname === 'api.telegram.org') {
-      if (url.pathname.endsWith('/sendMessage')) telegram.push(JSON.parse(init.body).text);
+      if (url.pathname.endsWith('/sendMessage')) {
+        const payload = JSON.parse(init.body);
+        telegram.push(payload.text);
+        if (payload.reply_markup) copied = payload.reply_markup.inline_keyboard[0][0].copy_text.text;
+      }
       return Response.json({ok: true, result: {}});
     }
     if (url.href === ALPHA_TOKEN_LIST) return Response.json(catalog(token));
@@ -102,13 +107,17 @@ test('Telegram search, analysis, alerts and stop follow-up use the label and kee
   const command = async text => {
     const res = await worker.fetch(new Request('https://worker.test/telegram', {method: 'POST',
       headers: {'X-Telegram-Bot-Api-Secret-Token': createHash('sha256').update('gaafarypto-webhook-v2:' + env.BOT_TOKEN).digest('hex')},
-      body: JSON.stringify({update_id: ++id, message: {chat: {id: 123, type: 'private'}, text}}),
+      body: JSON.stringify({update_id: ++id, message: {chat: {id: 123, type: 'private'}, from: {id: 123}, text}}),
     }), env);
     assert.equal(res.status, 200);
     return telegram.at(-1);
   };
   assert.equal(await command('/search KII'), label + ' — ' + internal);
   assert.ok((await command('/analyze kii alpha')).includes(label));
+  const copy = await command('/squarecopy');
+  assert.match(copy, /KiiChain \(KII\/USDT\)/);
+  assert.equal(copied, copy);
+  assert.doesNotMatch(copy, /\/publish/);
   assert.ok((await command('/history')).includes(label + ': old'));
   assert.match(await command('/alert kii alpha 99 above'), /تم استلام الطلب/);
   const queued = await state.get('inbox:' + String(id).padStart(16, '0'), 'json');
@@ -117,7 +126,7 @@ test('Telegram search, analysis, alerts and stop follow-up use the label and kee
   for (const text of ['تم تطبيق تنبيه ' + label, 'متابعة ' + label, '🔔 ' + label]) {
     assert.ok(telegram.some(msg => msg.includes(text)), text);
   }
-  assert.deepEqual(relay, ['klines', 'ticker', 'klines', 'klines']);
+  assert.deepEqual(relay, ['klines', 'ticker', 'klines', 'klines', 'klines']);
   const persisted = await state.get('state', 'json');
   assert.equal(persisted.history.at(-1).symbol, internal);
   assert.equal(persisted.open.length, 0);
