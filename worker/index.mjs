@@ -168,6 +168,33 @@ function sourceClient(env) {
     get selected(){return chosen;}
   };
 }
+
+const TOKEN_LIST='https://www.binance.com/bapi/defi/v1/public/wallet-direct/buw/wallet/cex/alpha/all/token/list';
+function tokenLabels(rows){
+  const labels={};
+  for(const t of rows){
+    if(!/^ALPHA_\d+$/.test(t.alphaId)||typeof t.symbol!=='string'||!t.symbol.trim())continue;
+    const symbol=t.symbol.trim().replace(/\s+/g,' ').slice(0,40);
+    const name=typeof t.name==='string'?t.name.trim().replace(/\s+/g,' ').slice(0,100):'';
+    labels[t.alphaId+'USDT']=name&&name!==symbol?name+' ('+symbol+'/USDT)':symbol+'/USDT';
+  }
+  return labels;
+}
+function displayPair(state,market,symbol){
+  const label=market==='alpha'&&state.meta?.labels?.[symbol];
+  return label?label+' ['+symbol+']':symbol;
+}
+async function refreshLabels(state){
+  if(state.meta?.labelTime&&Date.now()-state.meta.labelTime<86400000)return;
+  try{
+    const b=await getJSON(TOKEN_LIST);
+    if(!Array.isArray(b.data))return;
+    const labels=tokenLabels(b.data);
+    if(!Object.keys(labels).length)return;
+    state.meta={...state.meta,labels:{...state.meta?.labels,...labels},labelTime:Date.now()};
+  }catch{/* Metadata failure must not stop price scanning. */}
+}
+
 function describe(m,s,a) {
   const levels=a.signal?`\nدخول مرجعي: ${fmt(a.price)}\nمستوى إعادة اختبار بعد الاختراق: ${fmt(a.entry2)}؛ دخول مشروط بتأكيد جديد غير منفذ\nوقف أولي: ${fmt(a.stop)}\nأهداف: ${a.targets.map(fmt).join(' / ')}`:'\nلا إشارة دخول الآن؛ لن تُعرض أهداف ووقف كخطة صفقة حتى تتحقق الشروط.';
   return `${a.signal?'🔔 شروط إشارة تجريبية متحققة':'📊 تحليل؛ شروط الإشارة غير متحققة'} ${m.toUpperCase()} ${s}\nآخر إغلاق: ${fmt(a.price)} USDT\nRSI: ${a.rs.toFixed(1)}\nدعم: ${fmt(a.support)}\nمقاومة: ${fmt(a.resistance)}${levels}\nحجم الشمعة USDT: ${fmt(a.quoteVolume)}\nوقت الإغلاق UTC: ${new Date(a.stamp).toISOString()}\nقواعد تجريبية؛ لا تنفيذ أو ضمان ربح. الدخول الثاني غير محسوب في المتابعة. الحجم لا يثبت سيولة دفتر الأوامر.`;
@@ -211,13 +238,13 @@ async function reply(env,text,viewer=String(env.OWNER_CHAT_ID).trim()) {
     return lines.join('\n');
   }
   if(cmd==='/status')return `الإصدار: ${VERSION}\nاستقبال الأوامر: Webhook\nالفريم المطبق: ${s.frame}\nالسوق: ${s.market}\nالفحص: ${s.paused?'متوقف':'مفعّل'}\nآخر اكتمال UTC: ${s.lastRun||'لم يكتمل بعد'}\nمتابعة: ${s.open.length}/6\nمصدر سبوت آخر دورة: ${s.spotSource||'لم ينجح بعد'}\nأخطاء آخر دورة: ${JSON.stringify(s.errors)}\nالتخزين قد يتأخر في عرض آخر حالة. الفحص حسب Cron؛ سبوت 4 أزواج وألفا زوجان بالتناوب. الرد السريع لا يثبت اتصال بيانات السوق.`;
-  if(cmd==='/history')return s.history.length?s.history.slice(-10).map(x=>`${x.symbol}: ${x.result} | ${x.time}`).join('\n'):'لا نتائج رصد بعد. لا احتساب أرباح أو رسوم أو تنفيذ.';
-  if(cmd==='/alerts')return s.alerts.length?s.alerts.map(a=>`${a.symbol} ${a.market} ${a.direction} ${a.price}`).join('\n'):'لا تنبيهات مطبقة حاليًا.';
+  if(cmd==='/history')return s.history.length?s.history.slice(-10).map(x=>`${displayPair(s,x.market,x.symbol)}: ${x.result} | ${x.time}`).join('\n'):'لا نتائج رصد بعد. لا احتساب أرباح أو رسوم أو تنفيذ.';
+  if(cmd==='/alerts')return s.alerts.length?s.alerts.map(a=>`${displayPair(s,a.market,a.symbol)} ${a.market} ${a.direction} ${a.price}`).join('\n'):'لا تنبيهات مطبقة حاليًا.';
   if(cmd==='/price'){
     const symbol=(args[0]||'').toUpperCase(),market=args[1]||'alpha';
     if(!/^[A-Z0-9_]{3,40}$/.test(symbol)||!['spot','alpha'].includes(market))throw Error('الصيغة /price ALPHA_1156USDT alpha');
     const p=await sourceClient(env).ticker(market,symbol);
-    return symbol+'\nآخر سعر تداول من المصدر: '+fmt(p.price)+' USDT\nوقت الجلب UTC: '+p.fetchedAt+'\nلقطة عند الطلب، وليست بثًا مستمرًا أو سعر تنفيذ مضمونًا.';
+    return displayPair(s,market,symbol)+'\nآخر سعر تداول من المصدر: '+fmt(p.price)+' USDT\nوقت الجلب UTC: '+p.fetchedAt+'\nلقطة عند الطلب، وليست بثًا مستمرًا أو سعر تنفيذ مضمونًا.';
   }
   if(cmd==='/analyze'){
     const symbol=(args[0]||'').toUpperCase(),market=args[1]||'spot';
@@ -227,7 +254,7 @@ async function reply(env,text,viewer=String(env.OWNER_CHAT_ID).trim()) {
     let live;
     try{const p=await src.ticker(market,symbol);live='آخر سعر تداول من المصدر: '+fmt(p.price)+' USDT\nوقت جلب السعر UTC: '+p.fetchedAt;}
     catch(e){live='السعر الحالي غير متاح: '+safe(env,e);}
-    return live+'\nلقطة عند الطلب؛ مستويات التحليل محسوبة على الشموع المغلقة.\n'+describe(market,symbol,a);
+    return live+'\nلقطة عند الطلب؛ مستويات التحليل محسوبة على الشموع المغلقة.\n'+describe(market,displayPair(s,market,symbol),a);
   }
   return HELP;
 }
@@ -311,20 +338,21 @@ export function advance(t,rows,now=Date.now()) {
 async function track(s,src,env) {
   for(const t of [...s.open])try{
     const result=advance(t,await src.candles(t.market,t.symbol,'1m',100));
-    if(result){s.history.push({id:t.id,market:t.market,symbol:t.symbol,result,time:new Date().toISOString()});s.history=s.history.slice(-100);s.open=s.open.filter(x=>x.id!==t.id);broadcast(env,s,'متابعة '+t.symbol+'\n'+result);}
+    if(result){s.history.push({id:t.id,market:t.market,symbol:t.symbol,result,time:new Date().toISOString()});s.history=s.history.slice(-100);s.open=s.open.filter(x=>x.id!==t.id);broadcast(env,s,'متابعة '+displayPair(s,t.market,t.symbol)+'\n'+result);}
   }catch(e){s.errors[pairKey(t.market,t.symbol)]=e.message;}
 }
 async function prices(s,src) {
   for(const a of [...s.alerts])try{
     const r=(await src.candles(a.market,a.symbol,'1m',5)).filter(x=>+x[6]<Date.now()).at(-1);
     if(!r||Date.now()-+r[6]>180000||!Number.isFinite(+r[4])||+r[4]<=0)throw Error('سعر ناقص أو متأخر');
-    if(a.direction==='above'?+r[4]>=a.price:+r[4]<=a.price){queue(s,`🔔 ${a.symbol} آخر إغلاق دقيقة: ${fmt(r[4])}\nشرط ${a.direction} ${a.price}`);s.alerts=s.alerts.filter(x=>x!==a);}
+    if(a.direction==='above'?+r[4]>=a.price:+r[4]<=a.price){queue(s,`🔔 ${displayPair(s,a.market,a.symbol)} آخر إغلاق دقيقة: ${fmt(r[4])}\nشرط ${a.direction} ${a.price}`);s.alerts=s.alerts.filter(x=>x!==a);}
   }catch(e){s.errors['price:'+a.symbol]=e.message;}
 }
 async function scan(s,src,env) {
   const pairs=s.market==='alpha'?[]:WATCH.map(x=>['spot',x]);
   if(s.market!=='spot')try{
-    if(!s.meta||Date.now()-s.meta.time>86400000)s.meta={time:Date.now(),symbols:(await src.info()).filter(x=>x.quoteAsset==='USDT'&&x.status==='TRADING').map(x=>x.symbol)};
+    if(!s.meta||Date.now()-s.meta.time>86400000)s.meta={...s.meta,time:Date.now(),symbols:(await src.info()).filter(x=>x.quoteAsset==='USDT'&&x.status==='TRADING').map(x=>x.symbol)};
+    await refreshLabels(s);
     const list=s.meta.symbols;if(!list.length)throw Error('لا أزواج ألفا متاحة');
     const count=Math.min(2,list.length);for(let i=0;i<count;i++)pairs.push(['alpha',list[(s.cursor+i)%list.length]]);s.cursor=(s.cursor+count)%list.length;
   }catch(e){s.errors.alpha=e.message;}
@@ -333,7 +361,7 @@ async function scan(s,src,env) {
     if(!a.signal||s.seen[k]===a.stamp||s.open.length>=6||s.open.some(t=>pairKey(t.market,t.symbol)===k))continue;
     s.seen[k]=a.stamp;const id=symbol+'-'+Date.now();
     s.open.push({id,market,symbol,atr:a.atr,stop:a.stop,targets:a.targets,hit:0,last:Math.floor(Date.now()/60000)*60000});
-    broadcast(env,s,describe(market,symbol,a)+'\nمعرّف: '+id+'\nمتابعة من أول دقيقة كاملة تالية، بوقف متحرك. ليست قياسًا للربحية.');
+    broadcast(env,s,describe(market,displayPair(s,market,symbol),a)+'\nمعرّف: '+id+'\nمتابعة من أول دقيقة كاملة تالية، بوقف متحرك. ليست قياسًا للربحية.');
   }catch(e){s.errors[pairKey(market,symbol)]=e.message;}
   const keys=Object.keys(s.seen);keys.slice(0,Math.max(0,keys.length-500)).forEach(k=>delete s.seen[k]);
 }
